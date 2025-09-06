@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GTA地图 - 物品位置显示 (静态版 - 更新于2025/9/6)</title>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+
+    <style>
+        /* 基础样式重置 */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #ffffff;
+        }
+
+        /* 网站标题 */
+        .site-header {
+            text-align: center;
+            padding: 25px 0;
+            background: linear-gradient(135deg, #1a1a1a, #333333);
+            color: #ffcc00;
+            border-bottom: 4px solid #ff0000;
+            position: relative;
+            z-index: 800;
+        }
+
+        .site-header h1 {
+            margin: 0;
+            font-size: 3.5rem;
+            font-family: 'Impact', 'Arial Black', sans-serif;
+            text-shadow: 3px 3px 0 #000, 5px 5px 8px rgba(0,0,0,0.7);
+            letter-spacing: 1px;
+            font-weight: bold;
+        }
+
+        .site-header h1 .by-text {
+            color: #ffffff;
+        }
+
+        .site-header p {
+            margin: 10px 0 0 0;
+            font-size: 1.1rem;
+            color: #cccccc;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            font-family: 'Segoe UI', sans-serif;
+        }
+
+        /* 地图容器 */
+        #app {
+            width: 100%;
+            height: calc(100vh - 140px);
+            position: relative;
+        }
+
+        #map-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            cursor: grab;
+        }
+
+        #map-container:active {
+            cursor: grabbing;
+        }
+
+        #tile-pane {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            z-index: 650;
+        }
+
+        /* 控制面板 */
+        .controls-panel {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            background: rgba(20, 20, 20, 0.95);
+            padding: 15px;
+            border-radius: 12px;
+            border: 1px solid #444;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            z-index: 700;
+            backdrop-filter: blur(10px);
+            min-width: 200px;
+        }
+
+        .control-group {
+            margin-bottom: 12px;
+        }
+
+        .control-group:last-child {
+            margin-bottom: 0;
+        }
+
+        .control-group label {
+            display: block;
+            color: #e0e0e0;
+            margin-bottom: 5px;
+            font-size: 12px;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .control-group select {
+            width: 100%;
+            background: #2d2d2d;
+            color: white;
+            border: 1px solid #555;
+            padding: 8px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s ease;
+        }
+
+        .control-group select:hover {
+            background: #3a3a3a;
+            border-color: #666;
+        }
+
+        .control-group select:focus {
+            outline: none;
+            border-color: #4d90fe;
+            box-shadow: 0 0 0 2px rgba(77, 144, 254, 0.2);
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.2s ease;
+            width: 100%;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        }
+
+        /* 状态指示器 */
+        .status-indicator {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            background: rgba(20, 20, 20, 0.9);
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            z-index: 750;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #4caf50;
+        }
+
+        /* 原点标记 */
+        #origin-marker {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 660;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #origin-marker::before {
+            content: '';
+            width: 10px;
+            height: 10px;
+            background-color: #ff4757;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 10px rgba(255, 71, 87, 0.8);
+        }
+
+        #origin-marker span {
+            color: white;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            margin-top: 8px;
+            white-space: nowrap;
+            font-weight: 500;
+        }
+
+        /* 物品标记 */
+        .item-marker {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 670;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .item-marker:hover {
+            transform: translate(-50%, -50%) scale(1.2);
+            z-index: 680;
+        }
+
+        .item-marker img {
+            width: 32px;
+            height: 32px;
+            filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.6));
+            transition: all 0.3s ease;
+        }
+
+        .item-marker:hover img {
+            filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.8)) brightness(1.2);
+        }
+
+        /* 信息面板 */
+        .info-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(20, 20, 20, 0.98);
+            color: white;
+            border-radius: 12px;
+            border: 1px solid #444;
+            max-width: 320px;
+            z-index: 1000;
+            display: none;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(20px);
+            overflow: hidden;
+        }
+
+        .panel-header {
+            padding: 16px 20px;
+            background: linear-gradient(135deg, #2d2d2d 0%, #1a1a1a 100%);
+            border-bottom: 1px solid #444;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .panel-header h3 {
+            margin: 0;
+            color: #ffd700;
+            font-size: 16px;
+            font-weight: 600;
+        }
+
+        .close-btn {
+            cursor: pointer;
+            font-size: 20px;
+            color: #ccc;
+            padding: 4px;
+            border-radius: 4px;
+            transition: all 0.2s ease;
+        }
+
+        .close-btn:hover {
+            color: white;
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        .panel-content {
+            padding: 20px;
+        }
+
+        .panel-content p {
+            margin: 8px 0;
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .panel-content p:first-child {
+            margin-top: 0;
+        }
+
+        .panel-content p:last-child {
+            margin-bottom: 0;
+        }
+
+        /* 加载指示器 */
+        .loader {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px 30px;
+            border-radius: 12px;
+            font-size: 16px;
+            z-index: 800;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            backdrop-filter: blur(10px);
+        }
+
+        .loader.visible {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .loader-spinner {
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-top: 2px solid #fff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /* 响应式设计 */
+        @media (max-width: 768px) {
+            .site-header h1 {
+                font-size: 2.5rem;
+            }
+            
+            .site-header p {
+                font-size: 1rem;
+            }
+            
+            .controls-panel {
+                top: 10px;
+                right: 10px;
+                left: 10px;
+                min-width: auto;
+            }
+            
+            .info-panel {
+                bottom: 10px;
+                left: 10px;
+                right: 10px;
+                max-width: none;
+            }
+            
+            .status-indicator {
+                top: 70px;
+                left: 10px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- 网站标题 -->
+    <div class="site-header">
+        <h1>GTA地图<span class="by-text">by</span>安稳Antwen</h1>
+        <p>探索洛圣都的每一个角落 - 静态版</p>
+    </div>
+
+    <div id="app">
+        <div id="map-container">
+            <div id="tile-pane"></div>
+        </div>
+
+        <!-- 控制面板 -->
+        <div class="controls-panel">
+            <div class="control-group">
+                <label for="map-style-select">地图样式:</label>
+                <select id="map-style-select">
+                    <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_game">游戏 (Game)</option>
+                    <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_render">渲染 (Render)</option>
+                    <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_print">印刷 (Print)</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <label for="item-type-select">显示物品:</label>
+                <select id="item-type-select">
+                    <option value="">-- 选择物品类型 --</option>
+                    <option value="gun_van">武器厢型车</option>
+                    <option value="hidden_caches">隐藏包裹</option>
+                    <option value="shipwrecked">沉船</option>
+                    <option value="dead_drop">杰拉德包裹</option>
+                    <option value="ls_tags">LS涂鸦</option>
+                    <option value="street_dealers">街头毒贩</option>
+                    <option value="treasure_chests">藏宝箱</option>
+                    <option value="buried_stashes">地下藏匿品</option>
+                    <option value="playing_cards">纸牌</option>
+                    <option value="action_figures">手办</option>
+                    <option value="yuanbao">元宝</option>
+                    <option value="stunt_jumps">特技跳跃点</option>
+                    <option value="spray">喷罐位置</option>
+                    <option value="signal_jammers">信号干扰器</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <button id="refresh-btn" class="btn btn-primary">刷新数据</button>
+            </div>
+        </div>
+
+        <!-- 状态指示器 -->
+        <div class="status-indicator">
+            <div class="status-dot"></div>
+            <span class="status-text">静态版本</span>
+        </div>
+
+        <!-- 信息面板 -->
+        <div class="info-panel" id="item-info">
+            <div class="panel-header">
+                <h3 id="item-title">物品信息</h3>
+                <span class="close-btn" onclick="hideItemInfo()">×</span>
+            </div>
+            <div class="panel-content">
+                <p id="item-coords">坐标: </p>
+                <p id="item-location">位置: </p>
+                <p id="item-details">详细信息: </p>
+            </div>
+        </div>
+
+        <!-- 加载指示器 -->
+        <div class="loader" id="loader">
+            <div class="loader-spinner"></div>
+            <span>地图加载中...</span>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    
+            <!-- 构建信息 -->
+            <script>
+                window.BUILD_INFO = {
+                    buildDate: "2025-09-06T06:08:03.604Z",
+                    displayDate: "2025/9/6",
+                    seed: "20337",
+                    version: "1.0.0"
+                };
+                console.log("GTA地图静态版本", window.BUILD_INFO);
+            </script>
+    <script src="static-map-script.js"></script>
+</body>
+</html>

@@ -1,0 +1,3564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>GTA地图 - 物品位置显示</title>
+
+    <!-- Leaflet CSS -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: sans-serif;
+        }
+
+        #map-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            cursor: grab;
+        }
+        #map-container:active { cursor: grabbing; }
+
+        #tile-pane {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            z-index: 650;
+        }
+
+        #origin-marker {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 660;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #origin-marker::before {
+            content: '';
+            width: 10px;
+            height: 10px;
+            background-color: #ff4757;
+            border-radius: 50%;
+            border: 2px solid white;
+        }
+        #origin-marker span {
+            color: white;
+            background: rgba(0,0,0,0.6);
+            padding: 2px 5px;
+            border-radius: 3px;
+            font-size: 12px;
+            margin-top: 5px;
+            white-space: nowrap;
+        }
+
+        .controls {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            background: rgba(20, 20, 20, 0.85);
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #444;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+            z-index: 700;
+        }
+        .controls label { color: #eee; margin-right: 10px; }
+        .controls select {
+            background: #333; color: white; border: 1px solid #555;
+            padding: 5px; border-radius: 4px; cursor: pointer;
+        }
+
+        .loader {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px 25px;
+            border-radius: 10px;
+            font-size: 18px;
+            z-index: 800;
+            opacity: 0;
+            transition: opacity 0.25s ease-in-out;
+            pointer-events: none;
+        }
+        .loader.visible { opacity: 1; pointer-events: auto; }
+
+        /* 文件识别状态（左上角） */
+        #file-status {
+            position: absolute;
+            left: 15px;
+            top: 15px;
+            background: rgba(0,0,0,0.7);
+            color: #fff;
+            padding: 6px 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(255,255,255,0.06);
+            z-index: 750;
+            font-size: 13px;
+            pointer-events: none;
+            min-width: 180px;
+        }
+        #file-status.ok { background: rgba(21,128,61,0.9); }
+        #file-status.warn { background: rgba(170,85,0,0.9); }
+        #file-status.err { background: rgba(128,20,20,0.9); }
+
+        /* 物品标记样式 */
+        .item-marker {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 670;
+            cursor: pointer;
+            transition: transform 0.2s ease;
+        }
+        .item-marker:hover {
+            transform: translate(-50%, -50%) scale(1.2);
+        }
+        .item-marker img {
+            width: 32px;
+            height: 32px;
+            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+        }
+
+
+        /* 物品类型选择器 */
+        #item-selector {
+            position: absolute;
+            top: 70px;
+            right: 15px;
+            background: rgba(20, 20, 20, 0.85);
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #444;
+            z-index: 700;
+        }
+        #item-selector label {
+            color: #eee;
+            display: block;
+            margin-bottom: 5px;
+        }
+        #item-selector select {
+            background: #333;
+            color: white;
+            border: 1px solid #555;
+            padding: 5px;
+            border-radius: 4px;
+            cursor: pointer;
+            width: 150px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 网站大标题 -->
+    <div style="text-align: center; padding: 25px 0; background: linear-gradient(135deg, #1a1a1a, #333333); color: #ffcc00; border-bottom: 4px solid #ff0000;">
+        <h1 style="margin: 0; font-size: 3.5rem; font-family: 'Impact', 'Arial Black', sans-serif; text-shadow: 3px 3px 0 #000, 5px 5px 8px rgba(0,0,0,0.7); letter-spacing: 1px; font-weight: bold;">
+            GTA地图<span style="color: #ffffff;">by</span>安稳Antwen
+        </h1>
+        <p style="margin: 10px 0 0 0; font-size: 1.1rem; color: #cccccc; text-shadow: 1px 1px 2px rgba(0,0,0,0.8); font-family: 'Segoe UI', sans-serif;">
+            探索洛圣都的每一个角落
+        </p>
+    </div>
+
+    <div id="map-container">
+        <div id="tile-pane"></div>
+    </div>
+
+
+    <div class="controls">
+        <label for="map-style-select">地图样式:</label>
+        <select id="map-style-select">
+            <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_game">游戏 (Game)</option>
+            <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_render">渲染 (Render)</option>
+            <option value="https://gta-maps.antwen.com/maps/gta_map/gta_map_print">印刷 (Print)</option>
+        </select>
+    </div>
+
+    <div id="item-selector">
+        <label for="item-type-select">显示物品:</label>
+        <select id="item-type-select">
+            <option value="">-- 选择物品类型 --</option>
+            <option value="hidden_caches">隐藏包裹</option>
+            <option value="shipwrecked">沉船</option>
+            <option value="gun_van">武器厢型车</option>
+            <option value="dead_drop">杰拉德包裹</option>
+            <option value="ls_tags">LS涂鸦</option>
+            <option value="street_dealers">街头毒贩</option>
+            <option value="playing_cards">纸牌</option>
+            <option value="smoke_on_the_water_product">吞云吐雾馆产品</option>
+            <option value="action_figures">手办</option>
+            <option value="yuanbao">元宝</option>
+            <option value="stunt_jumps">特技跳跃点</option>
+            <option value="spray">喷罐位置</option>
+            <option value="ld_organics_products">有机坊产品</option>
+            <option value="signal_jammers">信号干扰器</option>
+            <option value="jack_o_lanterns">南瓜灯</option>
+            <option value="payphone_hits">电话暗杀</option>
+            <option value="golf_holes">高尔夫球洞</option>
+            <option value="snowmen">雪人</option>
+        </select>
+    </div>
+
+    <div id="item-info">
+        <span class="close" onclick="hideItemInfo()">×</span>
+        <h3 id="item-title">物品信息</h3>
+        <p id="item-coords">坐标: </p>
+        <p id="item-location">位置: </p>
+        <p id="item-details">详细信息: </p>
+    </div>
+
+    <div class="loader" id="loader">地图加载中...</div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <script>
+        // --- 配置/常量 ---
+        const TILE_SIZE = 256;
+        const GAME_LEFT = -4140;
+        const GAME_RIGHT = 4860;
+        const GAME_BOTTOM = -5100;
+        const GAME_TOP = 8400;
+
+        const zoomLevels = [
+            { zoom: 4, cols: 8, rows: 12 },
+            { zoom: 5, cols: 16, rows: 24 },
+            { zoom: 6, cols: 32, rows: 48 },
+            { zoom: 7, cols: 64, rows: 96 }
+        ];
+
+        // 物品图标路径映射
+        const itemIcons = {
+            hidden_caches: './src/assets/cache.png',
+            shipwrecked: './src/assets/shipwrecked.png',
+            gun_van: './src/assets/van.png',
+            dead_drop: './src/assets/dead_drop.svg',
+            stunt_jumps: './src/assets/stunt_jumps.svg',
+            spray: './src/assets/spray.svg',
+            ls_tags: './src/assets/ls_tags.svg',
+            street_dealers: './src/assets/dealer.png',
+            playing_cards: './src/assets/playing_cards.svg',
+            smoke_on_the_water_product: './src/assets/smoke_product.svg',
+            action_figures: './src/assets/action_figures.svg',
+            yuanbao: './src/assets/yuanbao.svg',
+            ld_organics_products: './src/assets/organic_farm.svg',
+            signal_jammers: './src/assets/signal_jammer.svg',
+            jack_o_lanterns: 'data:image/svg+xml;base64,PHN2ZyBkYXRhLXYtZWEyMTA3NDY9IiIgdmlld0JveD0iMCAwIDY0IDY0IiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJhYnNvbHV0ZSBpbnNldC14LTAgIXctZnVsbCI+PGNpcmNsZSBkYXRhLXYtZWEyMTA3NDY9IiIgY3g9IjMyIiBjeT0iMzIiIHI9IjIwIiBmaWxsPSIjZjI2ZjE3IiBmaWxsLW9wYWNpdHk9IjEiPjwvY2lyY2xlPjwvc3ZnPg==',
+            payphone_hits: 'data:image/svg+xml;base64,PHN2ZyBkYXRhLXYtZWEyMTA3NDY9IiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiBmaWxsPSIjZmZmIiB2aWV3Qm94PSIwIDAgNjQgNjQiIGNsYXNzPSJ1aS1pY29uIG1heC1oLWZ1bGwgd2Z1bGwiIHN0eWxlPSJvcGFjaXR5OiAxOyI+PGcgZmlsbD0iIzAwMCI+PHBhdGggZD0iTTU1LjUgNTAuMmE1LjMzIDUuMzMgMCAwMS01LjMzIDUuMzNIMTMuODFhNS4zMyA1LjMzIDAgMDEtNS4zMy01LjMzVjEzLjc4YTUuMzMgNS4zMyAwIDAxNS4zMy01LjMzaDM2LjM2YTUuMzMgNS4zMyAwIDAxNS4zMyA1LjMzem0tMi4yODItMzYuMzg3YTMuMTEgMy4xMSAwIDAwLTMuMTE1LTMuMTA1bC0zNi4zLjA2NGEzLjExIDMuMTEgMCAwMC0zLjEwNSAzLjExNWwuMDY0IDM2LjNhMy4xMSAzLjExIDAgMDAzLjExNSAzLjEwNWwzNi4zLS4wNjRhMy4xMSAzLjExIDAgMDAzLjEwNS0zLjExNXoiPjwvcGF0aD48cGF0aCBkPSJNMzAuNjUgMzkuNThjMy45NS0zLjY5IDQuOTQtNy40MSA2Ljk1LTExLjkzYS45NC45My02NyAwIDAwLS41LTEuMjVjLTEuNzUtLjcxLTMuODktMS40LTQuMDQtMy42NHEtLjIxLTMuMTMtLjA0LTcuMjJhMS41NyAxLjU3IDAgMDExLjQ1LTEuNTFjMTIuNjEtLjkzIDExIDEyLjg3IDcuNSAyMC41MS0zLjkzIDguNTYtOS44NyAxNy40MS0yMC40MyAxMy41NHEtMi4wNS0uNzYtMi45My0yLjkxYS45NC45My0zNC40IDAgMDEuMTktMWw1LjA4LTUuMjhhMS43OCAxLjc3LTU4LjQgMCAwMTEuODYtLjQ1bDMuOTYgMS4zNHEuNTQuMTguOTUtLjIiPjwvcGF0aD48L2c+PHBhdGggZD0iTTUzLjI4MiA1MC4xMTNhMy4xMSAzLjExIDAgMDEtMy4xMDUgMy4xMTVsLTM2LjMuMDZhMy4xMSAzLjExIDAgMDEtMy4xMTUtMy4xMDVsLS4wNjQtMzYuM2EzLjExIDMuMTEgMCAwMTMuMTA1LTMuMTE1bDM2LjMtLjA2NGMzLjExIDAgMy4xMTUgMy4xMDV6TTI5LjcgMzkuNzhsLTMuOTYtMS4zNGExLjc4IDEuNzctNTguNCAwIDAwLTEuODYuNDVsLTUuMDggNS4yOGEuOTQuOTMtMzQuNCAwIDAwLS4xOSAxcS44OCAyLjE1IDIuOTMgMi45MWMxMC41NiAzLjg3IDE2LjUtNC45OCAyMC40My0xMy41NCAzLjUtNy42NCA1LjExLTIxLjQ0LTcuNS0yMC41MWExLjU3IDEuNTcgMCAwMC0xLjQ1IDEuNTEgMTcuMTcgMTcuMTcgMCAwMC4wNCA3LjIyYy4xNSAyLjI0IDIuMjkgMi45MyA0LjA0IDMuNjRhLjk0LjkzLTY3IDAgMDEuNSAxLjI1YzIuMDEgNC41MiAzIDguMjQgNi45NSAxMS45M3EuNDEuMzguOTUuMiI+PC9wYXRoPjwvc3ZnPg==',
+            golf_holes: 'data:image/svg+xml;base64,PHN2ZyBkYXRhLXYtZWEyMTA3NDY9IiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiBmaWxsPSIjZmZmIiB2aWV3Qm94PSIwIDAgNjQgNjQiIGNsYXNzPSJ1aS1pY29uIG1heC1oLWZ1bGwgd2Z1bGwiIHN0eWxlPSJvcGFjaXR5OiAxOyI+PHBhdGggZD0iTTI3LjcxIDUuMzZjMS40MS0uMDEgMi44MS0uMDIgNC4yMi0uMDQuMTIgMy42NC4xNyA3LjI3LjExIDEwLjkxLS4yMiAxMy4xNi4yNSAyNi4zNi0uMjYgMzkuNWwtNC4wNS0uM2MtLjA1LTE2LjY5LS4wMy0zMy4zOC0uMDItNTAuMDciPjwvcGF0aD48cGF0aCBmaWxsPSIjMDAwIiBkPSJNMjUuNzIgMy41MWM3LjczLS4wNCAxNS40NyAwIDIzLjItLjAzLS4wMSA0LjkzLjIgOS44NS0uMDIgMTQuNzctNC45My4wNC05Ljg3LjEtMTQuNzktLjA2LS40MiA4LjQ3IDAgMTYuOTUtLjA0IDI1LjQzIDMuNTUuNTcgNi44NCAyLjMxIDguOTMgNS4yOSAxLjA3IDUuMDgtMy42NyA4LjMyLTguMDUgOS4xMS01LjU5IDEuMDItMTIuMjcuNzQtMTYuNTUtMy40Ni0xLjYzLTEuNDEtMS4yMy0zLjczLTEuNDEtNS42NCAyLjA2LTIuOTQgNS4yOS00LjY1IDguNzYtNS4zNS0uMDgtMTMuMzUtLjAyLTI2LjcxLS4wMy00MC4wNm0xLjk5IDEuODVjLS4wMSAxNi42OS0uMDMgMzMuMzguMDIgNTAuMDdsNC4wNS4zYy41MS0xMy4xNC4wNC0yNi4zNC4yNi0zOS41IDUuMS4xIDEwLjAxLjEzIDE1LjAxLjEtLjAxLTMuNjctLjAxLTcuMzQuMDEtMTEuMDEtNS4wNSAwLTEwLjA5LS4wMS0xNS4xMyAwLTEuNDEuMDItMi44MS4wMy00LjIyLjA0Ij48L3BhdGg+PHBhdGggZmlsbD0iI2MwNTA1MCIgZD0iTTMxLjkzIDUuMzJjNS4wNC0uMDEgMTAuMDggMCAxNS4xMyAwLS4wMiAzLjY3LS4wMiA3LjM0LS4wMSAxMS4wMS01LjAzLTMuNjctLjAxLTcuMjctLjExLTEwLjkxIj48L3BhdGg+PC9zdmc+',
+            snowmen: 'data:image/svg+xml;base64,PHN2ZyBkYXRhLXYtZWEyMTA3NDY9IiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiBmaWxsPSIjZmZmIiB2aWV3Qm94PSIwIDAgNjQgNjQiIGNsYXNzPSJ1aS1pY29uIG1heC1oLWZ1bGwgd2Z1bGwiIHN0eWxlPSJmaWxsOiByZ2IoMTc0LCAyMTksIDI0Mik7IG9wYWNpdHk6IDE7Ij48cGF0aCBmaWxsPSIjMDAwIiBkPSJNNTMuNzcgMzkuNTFsMS40MiA4LjYyYS44Mi44MiAwIDAxLS42OC45NGwtOC42OCAxLjMyYS44Mi44MiAwIDAwLS42MS40NGwtMy45OCA3Ljg2YS44Mi44MiAwIDAxLTEuMTEuMzZsLTcuNzUtNC4wMWEuODIuODIgMCAwMC0uNzYgMGwtNy43OCA0LjAzYS44Mi44MiAwIDAxLTEuMTEtLjM2bC0zLjkyLTcuODZhLjgyLjgyIDAgMDAtLjYxLS40NGwtOC43My0xLjMyYS44Mi44MiAwIDAxLS42OC0uOTRsMS40My04LjU4YS44Mi44MiAwIDAwLS4yMy0uNzJsLTYuMjUtNi4yNmEuODIuODIgMCAwMTAtMS4xNmw2LjI1LTYuMjlhLjgyLjgyIDAgMDAuMjMtLjcybC0xLjQzLTguNTdhLjgyLjgyIDAgMDEuNjktLjk0bDguNzItMS4yOWEuODIuODIgMCAwMC42MS0uNDRsMy45Mi03Ljg3YS44Mi44MiAwIDAxMS4xMS0uMzdMNzcuNzcgNC4wM2EuODIuODIgMCAwMC43NiAwbDcuNzYtNC4wM2EuODIuODIgMCAwMTEuMTEuMzZsMy45OSA3Ljg5YS44Mi44MiAwIDAwLjYxLjQ0bDguNjcgMS4yOWEuODIuODIgMCAwMS42OS45NGwtMS40NCA4LjU2YS44Mi44MiAwIDAwLjIzLjcybDYuMjkgNi4yOGEuODIuODIgMCAwMS0uMDEgMS4xNkw1NCAzOC43OWEuODIuODIgMCAwMC0uMjMuNzJNMTkuNTUgMTUuNzNsLTYuNzUuOTRxLTEuNTYuMjEtMS4zIDEuNzdsMS4yIDcuMDZhLjc5Ljc5IDAgMDEtLjI0LjcxbC01LjU1IDUuMTdhLjgxLjgxIDAgMDAwIDEuMThsNS4zMSA1LjA5cS41MS40OS4zOSAxLjE4bC0xLjEyIDYuNzJxLS4yNyAxLjU1IDEuMyAxLjc3bDYuNzguOTRxLjUyLjA3Ljc3LjU1bDMuNTIgNi45MWEuNzYuNzUtMjkuNSAwIDAwMS4wOC4yOWMxLjc3LTEuMTQgNi4yMy00LjE1IDguMzQtMy4xNXEzLjExIDEuNDggNS44NyAzLjE5YS42Ni42NiAwIDAwLjkzLS4yNmwzLjUyLTdhLjg4Ljg2IDguOSAwIDAxLjYzLS40NWw3LjM4LTEuMDdhMS4xNyAxLjE3IDAgMDAuOTgtMS4zNmwtMS4zMi03LjQ0cS0uMS0uNTYuMzItLjk0bDUuMzgtNC43OWEuOTcuOTcgMCAwMC4wMS0xLjQ0bC01LjMzLTQuOTdxLS40MS0uMzctLjMyLS45MmwxLjItNy4yMWExLjMgMS4zIDAgMDAtMS4wOC0xLjQ5bC03LjE0LTEuMXEtLjUtLjA4LS43Mi0uNTNsLTMuMzgtNi43NGEuODEuODEgMCAwMC0xLjExLS4zNWwtNi4yNyAzLjQ0cS0uODEuNDQtMS42Mi4wMUwyNC42OCA4YS41OC41Ny0yNyAwIDAwLS43OC4yNWwtMy40OSA2Ljg3cS0uMjcuNTMtLjg2LjYxIj48L3BhdGg+PHBhdGggZD0iTTIwLjQxIDE1LjEybDMuNDktNi44N2EuNTguNTctMjcgMCAwMS43OC0uMjVsNi41MyAzLjQ0cS44MS40MyAxLjYyLS4wMWw2LjI3LTMuNDRhLjgxLjgxIDAgMDExLjExLjM1bDMuMzggNi43NHEuMjIuNDUuNzIuNTNsNy4xNCAxLjFhMS4zIDEuMyAwIDAxMS4wOCAxLjQ5bC0xLjIgNy4yMXEtLjA5LjU1LjMyLjkybDUuMzMgNC45N2EuOTcuOTcgMCAwMS0uMDEgMS40NGwtNS4zOCA0Ljc5cS0uNDIuMzgtLjMyLjk0bDEuMzIgNy40NGExLjE3IDEuMTcgMCAwMS0uOTggMS4zNmwtNy4zOCAxLjA3YS44OC44NiA4LjkgMCAwMC0uNjMuNDVsLTMuNTIgN2EuNjYuNjYgMCAwMS0uOTMuMjZxLTIuNzYtMS43MS01Ljg3LTMuMTljLTIuMTEtMS02LjU3IDIuMDEtOC4zNCAzLjE1YS43Ni43NS0yOS41IDAgMDEtMS4wOC0uMjlsLTMuNTItNi45MXEtLjI1LS40OC0uNzctLjU1bC02Ljc4LS45NHEtMS41Ny0uMjItMS4zLTEuNzdsMS4xMi02LjcycS4xMi0uNjktLjM5LTEuMThsLTUuMzEtNS4wOWEuODEuODEgMCAwMTAtMS4xOGw1LjU1LTUuMTdhLjc5Ljc5IDAgMDAtLjI0LS43MWwtMS4yLTcuMDZxLS4yNi0xLjU2IDEuMy0xLjc3bDYuNzUtLjk0cS41OS0uMDguODYtLjYxIj48L3BhdGg+PC9zdmc+'
+        };
+
+        // 物品数据（从JSON文件加载）
+        const itemData = {
+            hidden_caches: [],
+            shipwrecked: [],
+            gun_van: [],
+            dead_drop: [],
+            ls_tags: [],
+            street_dealers: [],
+            playing_cards: [],
+            smoke_on_the_water_product: [],
+            action_figures: [],
+            yuanbao: [],
+            ld_organics_products: [],
+            signal_jammers: [],
+            jack_o_lanterns: [],
+            payphone_hits: [],
+            golf_holes: [],
+            snowmen: [],
+            stunt_jumps: [],
+            spray: []
+        };
+
+        // 武器厢型车位置缓存（每天变化）
+        let gunVanLocation = null;
+        let gunVanLastUpdate = 0;
+        
+        // LS涂鸦位置缓存（每天变化）
+        let lsTagsLastUpdate = 0;
+        
+        // 隐藏包裹位置缓存（每天变化）
+        let hiddenCachesLastUpdate = 0;
+        
+        // 沉船位置缓存（每天变化）
+        let shipwreckedLastUpdate = 0;
+
+        // DOM元素
+        const styleSelect = document.getElementById('map-style-select');
+        const itemTypeSelect = document.getElementById('item-type-select');
+        const loader = document.getElementById('loader');
+        const tilePaneDom = document.getElementById('tile-pane');
+        const fileStatus = document.getElementById('file-status');
+        const itemInfo = document.getElementById('item-info');
+
+        let currentStyle = styleSelect.value;
+        let currentItemType = '';
+        let itemMarkers = [];
+
+        // --- 地图初始化 ---
+        function getLevelByZoom(z) {
+            return zoomLevels.find(l => l.zoom === z);
+        }
+        function totalSizeForZoom(z) {
+            const level = getLevelByZoom(z);
+            if (!level) return { width: 0, height: 0 };
+            return { width: level.cols * TILE_SIZE, height: level.rows * TILE_SIZE };
+        }
+
+        const errorTileSVG = encodeURIComponent(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE_SIZE}" height="${TILE_SIZE}">` +
+            `<rect width="100%" height="100%" fill="#222"/><text x="50%" y="50%" fill="#888" font-size="18" text-anchor="middle" dominant-baseline="middle">no tile</text></svg>`
+        );
+        const errorTileDataUrl = `data:image/svg+xml;charset=UTF-8,${errorTileSVG}`;
+
+        const initialZoom = zoomLevels[0].zoom;
+        const initialSize = totalSizeForZoom(initialZoom);
+        const initialCenterPoint = L.point(initialSize.width / 2, initialSize.height / 2);
+
+        const map = L.map('map-container', {
+            crs: L.CRS.Simple,
+            minZoom: zoomLevels[0].zoom,
+            maxZoom: zoomLevels[zoomLevels.length - 1].zoom,
+            zoomControl: true,
+            attributionControl: false,
+            preferCanvas: true
+        });
+
+        function resetViewForZoom(z, centerPixel) {
+            const size = totalSizeForZoom(z);
+            if (size.width === 0) return;
+
+            const centerPoint = centerPixel ? L.point(centerPixel.x, centerPixel.y) : L.point(size.width / 2, size.height / 2);
+            const centerLatLng = map.unproject(centerPoint, z);
+
+            const southWest = map.unproject(L.point(0, size.height), z);
+            const northEast = map.unproject(L.point(size.width, 0), z);
+            const bounds = new L.LatLngBounds(southWest, northEast);
+
+            map.setMaxBounds(bounds);
+            map.setView(centerLatLng, z, { animate: false });
+
+            tilePaneDom.style.width = size.width + 'px';
+            tilePaneDom.style.height = size.height + 'px';
+        }
+
+        resetViewForZoom(initialZoom);
+
+        const CustomTileLayer = L.TileLayer.extend({
+            getTileUrl: function(coords) {
+                return `${currentStyle}/${coords.z}/${coords.x}_${coords.y}.jpg`;
+            }
+        });
+
+        const tileLayer = new CustomTileLayer('', {
+            tileSize: TILE_SIZE,
+            minZoom: zoomLevels[0].zoom,
+            maxZoom: zoomLevels[zoomLevels.length - 1].zoom,
+            noWrap: true,
+            subdomains: [],
+            errorTileUrl: errorTileDataUrl
+        });
+
+        tileLayer.on('loading', () => loader.classList.add('visible'));
+        tileLayer.on('load', () => loader.classList.remove('visible'));
+        tileLayer.on('tileerror', (err) => {
+            loader.classList.remove('visible');
+        });
+
+        tileLayer.addTo(map);
+
+        // --- 物品标记功能 ---
+        function updateTilePanePosition() {
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+
+            const bounds = map.getBounds();
+            const topLeftLatLng = bounds.getNorthWest();
+            const topLeftPoint = map.project(topLeftLatLng, z);
+
+            tilePaneDom.style.transform = `translate(${-topLeftPoint.x}px, ${-topLeftPoint.y}px)`;
+            updateOriginMarker();
+            updateItemMarkers();
+        }
+
+        function updateOriginMarker() {
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+            const totalWidth = level.cols * TILE_SIZE;
+            const totalHeight = level.rows * TILE_SIZE;
+
+            const percentX = (0 - GAME_LEFT) / (GAME_RIGHT - GAME_LEFT);
+            const percentY = (GAME_TOP - 0) / (GAME_TOP - GAME_BOTTOM);
+
+            const originX = percentX * totalWidth;
+            const originY = percentY * totalHeight;
+
+            let marker = document.getElementById('origin-marker');
+            if (!marker) {
+                marker = document.createElement('div');
+                marker.id = 'origin-marker';
+                const label = document.createElement('span');
+                label.innerText = '游戏原点 (0, 0)';
+                marker.appendChild(label);
+                tilePaneDom.appendChild(marker);
+            }
+
+            marker.style.left = `${originX}px`;
+            marker.style.top = `${originY}px`;
+        }
+
+        // 加载物品数据
+        async function loadItemData() {
+            try {
+                const response = await fetch('./src/data/zones.json');
+                const data = await response.json();
+                
+                // 将数据复制到itemData对象
+                Object.keys(itemData).forEach(key => {
+                    if (data[key]) {
+                        itemData[key] = data[key];
+                    }
+                });
+                
+                // 加载所有物品数据（从common_collectibles.json）
+                try {
+                    const cardsResponse = await fetch('./src/data/common_collectibles.json');
+                    const cardsData = await cardsResponse.json();
+                    
+                    // 加载playing_cards数据
+                    if (cardsData.playing_cards) {
+                        itemData.playing_cards = cardsData.playing_cards.map(card => ({
+                            x: card[0],
+                            y: card[1],
+                            name: card[2] || '纸牌位置'
+                        }));
+                        console.log('纸牌位置数据加载成功，共', itemData.playing_cards.length, '个位置');
+                    }
+                    
+                    // 加载其他物品数据
+                    const itemTypes = [
+                        'smoke_on_the_water_product',
+                        'action_figures', 
+                        'yuanbao',
+                        'ld_organics_products',
+                        'signal_jammers',
+                        'jack_o_lanterns',
+                        'payphone_hits',
+                        'golf_holes',
+                        'snowmen',
+                        'spray'
+                    ];
+                    
+                    itemTypes.forEach(type => {
+                        try {
+                            if (cardsData[type]) {
+                                // 处理action_figures的特殊嵌套结构
+                                if (type === 'action_figures' && cardsData[type].regular) {
+                                    // 合并regular和last_two数组
+                                    const regularItems = cardsData[type].regular || [];
+                                    const lastTwoItems = cardsData[type].last_two || [];
+                                    itemData[type] = [...regularItems, ...lastTwoItems].map(item => ({
+                                        x: item[0],
+                                        y: item[1],
+                                        name: item[2] || type
+                                    }));
+                                } else if (Array.isArray(cardsData[type])) {
+                                    // 只对数组类型调用map方法
+                                    itemData[type] = cardsData[type].map(item => ({
+                                        x: item[0],
+                                        y: item[1],
+                                        name: item[2] || type
+                                    }));
+                                } else {
+                                    itemData[type] = [];
+                                }
+                                console.log(`${type}数据加载成功，共${itemData[type].length}个位置`);
+                            }
+                        } catch (error) {
+                            console.error(`加载${type}数据失败`);
+                            itemData[type] = []; // 提供默认值，避免后续错误
+                        }
+                    });
+                    
+                    // 确保stunt_jumps数据被加载
+                    try {
+                        if (cardsData && cardsData.stunt_jumps) {
+                            // 转换为需要的格式
+                            itemData.stunt_jumps = cardsData.stunt_jumps.map((item, index) => ({
+                                x: item[0],
+                                y: item[1],
+                                name: `特技跳跃点 ${index + 1}`
+                            }));
+                            console.log(`stunt_jumps数据加载成功，共${itemData.stunt_jumps.length}个位置`);
+                        } else {
+                            console.error('加载stunt_jumps数据失败：未找到数据');
+                            itemData.stunt_jumps = [];
+                        }
+                    } catch (error) {
+                        console.error('加载stunt_jumps数据失败');
+                        itemData.stunt_jumps = [];
+                    }
+                     
+                    // 确保spray数据被加载
+                    try {
+                        if (cardsData && cardsData.spray_can) {
+                            // 转换为需要的格式
+                            itemData.spray = cardsData.spray_can.map((item, index) => ({
+                                x: item[0],
+                                y: item[1],
+                                name: `喷罐位置 ${index + 1}`
+                            }));
+                            console.log(`spray数据加载成功，共${itemData.spray.length}个位置`);
+                        } else {
+                            console.error('加载spray数据失败：未找到数据');
+                            itemData.spray = [];
+                        }
+                    } catch (error) {
+                        console.error('加载spray数据失败');
+                        itemData.spray = [];
+                    }
+                    
+                    // 单独加载dead_drop数据（从zones.json）
+                    try {
+                        // 检查data是否存在且包含dead_drop数据
+                        if (data && Array.isArray(data.dead_drop)) {
+                            // 转换为需要的格式
+                            itemData.dead_drop = data.dead_drop.map(item => ({
+                                x: item.x,
+                                y: item.y,
+                                name: item.name || 'Dead Drop'
+                            }));
+                            console.log(`dead_drop数据加载成功，共${itemData.dead_drop.length}个位置`);
+                        } else {
+                            console.error('加载dead_drop数据失败：未找到数据');
+                            itemData.dead_drop = [];
+                        }
+                    } catch (error) {
+                        console.error('加载dead_drop数据失败');
+                        itemData.dead_drop = [];
+                    }
+                    
+                } catch (cardsError) {
+                    console.warn('加载物品位置数据失败:', cardsError);
+                    console.log('尝试加载的URL:', './src/data/common_collectibles.json');
+                }
+                
+                // 动态计算武器厢型车位置
+                await updateGunVanLocation();
+                
+                // 动态获取街头毒贩位置
+                await updateStreetDealersLocation();
+                
+                // 动态获取LS涂鸦位置
+                await updateLSTagsLocation();
+                
+                // 动态获取隐藏包裹位置
+                await updateHiddenCachesLocation();
+                
+                // 动态获取沉船位置
+                await updateShipwreckedLocation();
+                
+                console.log('物品数据加载成功');
+            } catch (error) {
+                console.error('加载物品数据失败:', error);
+            }
+        }
+
+        // 动态获取街头毒贩位置
+        async function updateStreetDealersLocation() {
+            try {
+                const response = await fetch('/api/items/street-dealers');
+                const result = await response.json();
+                
+                if (result.success && result.data && result.data.coordinate) {
+                    // 使用API返回的街头毒贩坐标数据
+                    itemData.street_dealers = result.data.coordinate;
+                    console.log('街头毒贩位置获取成功');
+                } else {
+                    console.warn('街头毒贩API返回数据格式异常，使用静态数据');
+                }
+            } catch (error) {
+                console.warn('获取街头毒贩位置失败，使用静态数据:', error);
+            }
+        }
+
+        // 动态获取LS涂鸦位置（通过API获取当天位置）
+        async function updateLSTagsLocation() {
+            try {
+                const response = await fetch('/api/items/ls-tags');
+                const result = await response.json();
+                
+                if (result.success && result.data && result.data.coordinate) {
+                    // 使用API返回的LS涂鸦坐标数据
+                    itemData.ls_tags = result.data.coordinate;
+                    
+                    // 从message字段中提取涂鸦编号并添加到每个tag对象中
+                    if (result.data.message) {
+                        const message = result.data.message;
+                        const tagInfoRegex = /#(\d+)\s+(\S+)/g;
+                        const tagInfoMap = new Map();
+                        let match;
+                        
+                        // 提取所有涂鸦编号和名称的匹配
+                        while ((match = tagInfoRegex.exec(message)) !== null) {
+                            const sequenceNumber = parseInt(match[1]);
+                            const locationName = match[2];
+                            tagInfoMap.set(locationName, sequenceNumber);
+                        }
+                        
+                        // 将编号添加到每个tag对象中
+                        itemData.ls_tags.forEach(tag => {
+                            // 尝试匹配tag的name中的最后一个词作为位置名称
+                            if (tag.name) {
+                                const tagNameWords = tag.name.split(' ');
+                                const lastWord = tagNameWords[tagNameWords.length - 1];
+                                
+                                // 查找匹配的编号
+                                for (const [locationName, sequenceNumber] of tagInfoMap.entries()) {
+                                    if (tag.name.includes(locationName) || locationName.includes(lastWord)) {
+                                        tag.sequenceNumber = sequenceNumber;
+                                        break;
+                                    }
+                                }
+                            }
+                        });
+                        
+                        console.log('LS涂鸦编号信息提取成功', itemData.ls_tags);
+                    }
+                    
+                    console.log('LS涂鸦位置获取成功');
+                } else {
+                    console.warn('LS涂鸦API返回数据格式异常，使用静态数据');
+                }
+            } catch (error) {
+                console.warn('获取LS涂鸦位置失败，使用静态数据:', error);
+            }
+        }
+
+        // 动态获取隐藏包裹位置（通过API获取当天位置）
+        async function updateHiddenCachesLocation() {
+            try {
+                const response = await fetch('/api/items/hidden-caches');
+                const result = await response.json();
+                
+                if (result.success && result.data && result.data.coordinate) {
+                    // 使用API返回的隐藏包裹坐标数据
+                    itemData.hidden_caches = result.data.coordinate;
+                    console.log('隐藏包裹位置获取成功');
+                } else {
+                    console.warn('隐藏包裹API返回数据格式异常，使用静态数据');
+                }
+            } catch (error) {
+                console.warn('获取隐藏包裹位置失败，使用静态数据:', error);
+            }
+        }
+
+        // 动态获取沉船位置（通过API获取当天位置）
+        async function updateShipwreckedLocation() {
+            try {
+                const response = await fetch('/api/items/shipwrecked');
+                const result = await response.json();
+                
+                if (result.success && result.data && result.data.coordinate) {
+                    // 使用API返回的沉船坐标数据
+                    itemData.shipwrecked = result.data.coordinate;
+                    // 保存API返回的消息用于提取沉船编号
+                    itemData.shipwreckedMessage = result.data.message;
+                    console.log('沉船位置获取成功');
+                } else {
+                    console.warn('沉船API返回数据格式异常，使用静态数据');
+                }
+            } catch (error) {
+                console.warn('获取沉船位置失败，使用静态数据:', error);
+            }
+        }
+
+
+
+        // 动态计算武器厢型车位置
+        async function updateGunVanLocation() {
+            const currentDay = Math.floor(Date.now() / 86400000); // 每天变化
+            
+            if (gunVanLastUpdate !== currentDay) {
+                gunVanLastUpdate = currentDay;
+                
+                // 模拟游戏中的随机数生成逻辑
+                const seed = getSeedValue();
+                const location = getRandomGunVanLocation(seed);
+                
+                // 只保留当天的位置
+                if (itemData.gun_van && itemData.gun_van.length > 0) {
+                    itemData.gun_van = [itemData.gun_van[location]];
+                }
+                
+                console.log(`武器厢型车今日位置: ${location + 1}`);
+            }
+        }
+
+        // 模拟游戏中的种子值计算
+        function getSeedValue() {
+            const cloudTime = BigInt(Math.floor(Date.now() / 1000));
+            return (cloudTime - 21600n) / 86400n;
+        }
+
+        // 模拟游戏中的随机位置选择（使用正确的RNG算法）
+        function getRandomGunVanLocation(seed) {
+            const DISABLED_LOCATION = 4;
+            
+            // 使用游戏中的随机数生成算法
+            class GameRNG {
+                constructor(seed) {
+                    this.mask = (2n ** 32n - 1n);
+                    this.magicNumber = 1557985959n;
+                    const rolval = ((seed << 16n) & this.mask) | ((seed >> 16n) & this.mask);
+                    this.seed0 = seed || 1n;
+                    this.seed1 = seed ^ rolval;
+                }
+                
+                nextSeed() {
+                    const next_seed = this.magicNumber * this.seed0 + this.seed1;
+                    this.seed0 = next_seed & BigInt(0xFFFFFFFF);
+                    this.seed1 = next_seed >> 32n;
+                    return next_seed;
+                }
+                
+                getRandomInt(min, max) {
+                    if (min === max) return Number(min);
+                    if (min >= max) return 0;
+                    const next_seed = this.nextSeed();
+                    return Number(min + (next_seed & BigInt(0x7FFFFFFF)) % (max - min + 1n));
+                }
+            }
+            
+            const rng = new GameRNG(seed);
+            let location = rng.getRandomInt(0n, 29n);
+            
+            // 跳过禁用位置
+            while (location === DISABLED_LOCATION) {
+                location = rng.getRandomInt(0n, 29n);
+            }
+            
+            return location;
+        }
+
+        // 创建物品标记
+        function createItemMarker(item, index, type) {
+            // 创建标记元素
+            const marker = document.createElement('div');
+            marker.className = 'item-marker';
+            marker.dataset.index = index;
+            
+            // 设置标记图标
+            const img = document.createElement('img');
+            img.src = itemIcons[type];
+            img.style.width = '32px';
+            img.style.height = '32px';
+            marker.appendChild(img);
+            
+            // 添加点击事件
+            L.DomEvent.on(marker, 'click', function(e) {
+                if (currentItemType === 'stunt_jumps') checkStuntJumpsClick(e);
+                else if (currentItemType === 'yuanbao') checkYuanbaoClick(e);
+                else if (currentItemType === 'spray') checkSprayClick(e);
+                else showItemInfo(item, currentItemType, index);
+                // 其他类型的事件处理...
+            });
+            
+            return marker;
+            marker.dataset.index = index;
+            
+            
+            
+            return marker;
+        }
+
+        // 更新物品标记位置
+        function updateItemMarkers() {
+            if (!currentItemType || !itemData[currentItemType]) return;
+
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+            
+            const totalWidth = level.cols * TILE_SIZE;
+            const totalHeight = level.rows * TILE_SIZE;
+
+            // 清除现有标记
+            itemMarkers.forEach(marker => marker.remove());
+            itemMarkers = [];
+
+            // 创建新标记
+            if (!itemData[currentItemType]) return;
+            itemData[currentItemType].forEach((item, index) => {
+                if (!item.x || !item.y) return;
+
+                const percentX = (item.x - GAME_LEFT) / (GAME_RIGHT - GAME_LEFT);
+                const percentY = (GAME_TOP - item.y) / (GAME_TOP - GAME_BOTTOM);
+
+                const itemX = percentX * totalWidth;
+                const itemY = percentY * totalHeight;
+
+                const marker = createItemMarker(item, index, currentItemType);
+                marker.style.left = `${itemX}px`;
+                marker.style.top = `${itemY}px`;
+                
+                tilePaneDom.appendChild(marker);
+                itemMarkers.push(marker);
+            });
+        }
+
+        // 修复地图拖动时图标不跟随的问题
+        function updateTilePanePosition() {
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+
+            const bounds = map.getBounds();
+            const topLeftLatLng = bounds.getNorthWest();
+            const topLeftPoint = map.project(topLeftLatLng, z);
+
+            tilePaneDom.style.transform = `translate(${-topLeftPoint.x}px, ${-topLeftPoint.y}px)`;
+            updateOriginMarker();
+            updateItemMarkersPosition(); // 更新标记位置而不是重新创建
+        }
+
+        // 更新物品标记位置（不重新创建）
+        function updateItemMarkersPosition() {
+            if (!currentItemType || !itemData[currentItemType]) return;
+
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+            
+            const totalWidth = level.cols * TILE_SIZE;
+            const totalHeight = level.rows * TILE_SIZE;
+
+            // 更新现有标记位置
+            itemMarkers.forEach((marker, index) => {
+                const item = itemData[currentItemType][index];
+                if (!item || !item.x || !item.y) return;
+
+                const percentX = (item.x - GAME_LEFT) / (GAME_RIGHT - GAME_LEFT);
+                const percentY = (GAME_TOP - item.y) / (GAME_TOP - GAME_BOTTOM);
+
+                const itemX = percentX * totalWidth;
+                const itemY = percentY * totalHeight;
+
+                marker.style.left = `${itemX}px`;
+                marker.style.top = `${itemY}px`;
+            });
+        }
+
+        // 检查特技跳跃点点击事件（用于标记元素直接点击）
+        function checkStuntJumpsClick(e) {
+            // 获取标记元素
+            const marker = e.target.closest('.item-marker');
+            if (!marker) return;
+            
+            // 获取索引
+            const index = parseInt(marker.dataset.index);
+            
+            // 显示物品信息
+            if (itemData.stunt_jumps && itemData.stunt_jumps[index]) {
+                showItemInfo(itemData.stunt_jumps[index], 'stunt_jumps', index);
+                
+                // 显示特技跳跃点图片弹窗
+                showStuntJumpsImage(index);
+            }
+        }
+
+        // 显示物品信息
+        function showItemInfo(item, type, index) {
+            const titleMap = {
+                stunt_jumps: '特技跳跃点',
+                hidden_caches: '隐藏包裹',
+                shipwrecked: '沉船',
+                gun_van: '武器厢型车',
+                ls_tags: 'LS涂鸦',
+                spray: '喷罐位置',
+                street_dealers: '街头毒贩',
+                playing_cards: '纸牌',
+                smoke_on_the_water_product: '吞云吐雾馆产品',
+                action_figures: '手办',
+                yuanbao: '元宝',
+                ld_organics_products: '有机坊产品',
+                signal_jammers: '信号干扰器',
+                jack_o_lanterns: '南瓜灯',
+                payphone_hits: '电话暗杀',
+                golf_holes: '高尔夫球洞',
+                snowmen: '雪人'
+            };
+
+
+            itemInfo.style.display = 'block';
+            
+            // 如果是有机坊产品，显示图片弹窗
+            if (type === 'ld_organics_products') {
+                showOrganicFarmImage(index);
+            }
+            
+            // 如果是信号干扰器，显示图片弹窗
+            if (type === 'signal_jammers') {
+                showSignalJammerImage(index);
+            }
+            
+            // 如果是纸牌，显示图片弹窗
+            if (type === 'playing_cards') {
+                showPlayingCardsImage(index);
+            }
+            
+            // 如果是吞云吐雾馆产品，显示图片弹窗
+            if (type === 'smoke_on_the_water_product') {
+                showSmokeProductImage(index);
+            }
+            
+            // 如果是手办，显示图片弹窗
+            if (type === 'action_figures') {
+                showActionFiguresImage(index);
+            }
+            
+            // 如果是元宝，显示图片弹窗
+            if (type === 'yuanbao') {
+                showYuanbaoImage(index);
+            }
+            
+            // 如果是沉船，显示图片弹窗
+            if (type === 'shipwrecked') {
+                showShipwrecksImage(index);
+            }
+            
+            // 如果是电话暗杀，显示图片弹窗
+            if (type === 'payphone_hits') {
+                showPayphoneHitsImage(index);
+            }
+            
+            // 如果是高尔夫球洞，显示图片弹窗
+            if (type === 'golf_holes') {
+                showGolfHolesImage(index);
+            }
+            
+            // 如果是雪人，显示图片弹窗
+            if (type === 'snowmen') {
+                showSnowmenImage(index);
+            }
+            
+            // 如果是杰拉德包裹，显示图片弹窗
+            if (type === 'dead_drop') {
+                showDeadDropImage(index);
+            }
+        }
+
+        function hideItemInfo() {
+            itemInfo.style.display = 'none';
+        }
+
+        // 显示信号干扰器图片弹窗
+        function showSignalJammerImage(index) {
+            // 序号从1开始
+             const sequenceNumber = index + 1;
+             // 1-9使用单个数字，10+使用两位数
+             const paddedNumber = sequenceNumber < 10 ? sequenceNumber.toString() : sequenceNumber.toString().padStart(2, '0');
+             const imageUrl = `https://gtamap.antwen.com/collectibles_images/signal_jammers/signal_jammers_${paddedNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'signal-jammer-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #2196F3;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #1976D2;">
+                    📡 信号干扰器 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="信号干扰器 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #2196F3;">
+                    <div style="font-weight: bold; color: #1976D2; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        消灭全部的50个干扰器可解锁赌场豪劫隐藏黑客：阿维·施瓦兹曼
+                    </div>
+                </div>
+                <button id="close-signal-popup-btn" 
+                         style="padding: 10px 20px; 
+                                background: #2196F3; color: white; 
+                                border: none; border-radius: 6px; 
+                                cursor: pointer; font-size: 16px;
+                                transition: background-color 0.3s;
+                                margin-right: 10px;">
+                     关闭
+                 </button>
+                 <button id="hide-signal-jammer-btn" 
+                         style="padding: 10px 20px; 
+                                background: #666; color: white; 
+                                border: none; border-radius: 6px; 
+                                cursor: pointer; font-size: 16px;
+                                transition: background-color 0.3s;">
+                     隐藏
+                 </button>
+            `;
+
+            // 添加关闭按钮事件监听
+             const closeBtn = popup.querySelector('#close-signal-popup-btn');
+             closeBtn.addEventListener('click', () => {
+                 popup.remove();
+             });
+
+             // 添加隐藏按钮事件监听
+             const hideBtn = popup.querySelector('#hide-signal-jammer-btn');
+             hideBtn.addEventListener('click', () => {
+                 // 找到对应的信号干扰器标记并设置透明度为25%
+                 const jammerMarkers = document.querySelectorAll('.item-marker');
+                 jammerMarkers.forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('signal_jammer') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#4CAF50';
+                         hideBtn.id = 'show-signal-jammer-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示南瓜灯图片弹窗
+        function showJackOLanternImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/lantern/lantern_${sequenceNumber.toString().padStart(2, '0')}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'jack-o-lantern-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #f26f17;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #f26f17;">
+                    🎃 南瓜灯 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="南瓜灯 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #f26f17;">
+                    <div style="font-weight: bold; color: #f26f17; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集全部南瓜灯可获得特殊万圣节奖励！
+                    </div>
+                </div>
+                <button id="hide-jack-o-lantern-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f26f17; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;">
+                    隐藏标记
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 隐藏按钮点击事件
+            const hideBtn = document.getElementById('hide-jack-o-lantern-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('data:image/svg+xml') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#4CAF50';
+                         hideBtn.id = 'show-jack-o-lantern-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示纸牌图片弹窗
+        function showPlayingCardsImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/playing_cards/playing_cards_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'playing-cards-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #9C27B0;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #7B1FA2;">
+                    🃏 纸牌 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="纸牌 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #9C27B0;">
+                    <div style="font-weight: bold; color: #7B1FA2; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有54张纸牌可获得：特殊服装奖励赌场豪赌客套装
+                    </div>
+                </div>
+                <button id="hide-playing-cards-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-playing-cards-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-playing-cards-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('playing_cards') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-playing-cards-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-playing-cards-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示吞云吐雾馆产品图片弹窗
+        function showSmokeProductImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/smoke_on_the_water_product/smoke_on_the_water_product_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'smoke-product-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #FF9800;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #F57C00;">
+                    💨 吞云吐雾馆产品 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="吞云吐雾馆产品 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #FF9800;">
+                    <div style="font-weight: bold; color: #F57C00; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有吞云吐雾馆产品可获得：<br>
+                        • 特殊载具奖励<br>
+                        • 游戏币奖励<br>
+                        • 解锁隐藏成就
+                    </div>
+                </div>
+                <button id="hide-smoke-product-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-smoke-product-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-smoke-product-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('smoke_on_the_water_product') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-smoke-product-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-smoke-product-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示手办图片弹窗
+        function showActionFiguresImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/action_figures/action_figures_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'action-figures-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #E91E63;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #C2185B;">
+                    🎭 手办 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="手办 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #E91E63;">
+                    <div style="font-weight: bold; color: #C2185B; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有手办可获得：<br>
+                        • 特殊载具奖励<br>
+                        • 游戏币奖励<br>
+                        • 解锁隐藏成就
+                    </div>
+                </div>
+                <button id="hide-action-figures-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-action-figures-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-action-figures-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('action_figures') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-action-figures-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-action-figures-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示元宝图片弹窗
+        function showYuanbaoImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/yuanbao/yuanbao_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'yuanbao-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #FFD700;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #B8860B;">
+                    🪙 元宝 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="元宝 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #FFD700;">
+                    <div style="font-weight: bold; color: #B8860B; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有元宝可获得：<br>
+                        • 高额游戏币奖励<br>
+                        • 特殊服装奖励<br>
+                        • 解锁隐藏成就
+                    </div>
+                </div>
+                <button id="hide-yuanbao-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-yuanbao-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-yuanbao-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('yuanbao') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-yuanbao-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-yuanbao-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示沉船图片弹窗
+        function showShipwrecksImage(index) {
+            // 从API消息中提取沉船编号
+            let sequenceNumber = index + 1; // 默认使用index+1
+            
+            // 如果有API消息，尝试从中提取正确的编号
+            if (itemData.shipwreckedMessage) {
+                const match = itemData.shipwreckedMessage.match(/#(\d+)/);
+                if (match && match[1]) {
+                    sequenceNumber = parseInt(match[1]);
+                    console.log('从API消息中提取的沉船编号:', sequenceNumber);
+                }
+            }
+            
+            console.log('沉船sequenceNumber:', sequenceNumber);
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/shipwrecks/shipwrecks_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'shipwrecks-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #795548;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #5D4037;">
+                    ⚓ 沉船 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="沉船 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #795548;">
+                    <div style="font-weight: bold; color: #5D4037; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有沉船可获得：边境套装
+                    </div>
+                </div>
+                <button id="hide-shipwrecks-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-shipwrecks-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-shipwrecks-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('shipwrecked') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-shipwrecks-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-shipwrecks-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示电话暗杀图片弹窗
+        function showPayphoneHitsImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'payphone-hits-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #E91E63;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #C2185B;">
+                    📞 电话暗杀 #${sequenceNumber}
+                </div>
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #E91E63;">
+                    <div style="font-weight: bold; color: #C2185B; margin-bottom: 5px;">🎯 任务说明</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        需要购买事务所完成一个安保合约解锁
+                    </div>
+                </div>
+                <button id="hide-payphone-hits-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #E91E63; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-payphone-hits-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-payphone-hits-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('payphone_hits') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-payphone-hits-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-payphone-hits-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示高尔夫球洞图片弹窗
+        function showGolfHolesImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/golf_holes/golf_holes_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'golf-holes-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #4CAF50;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #2E7D32;">
+                    ⛳ 高尔夫球洞 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="高尔夫球洞 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #4CAF50;">
+                    <div style="font-weight: bold; color: #2E7D32; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        完成所有高尔夫球洞挑战可获得特殊奖励
+                    </div>
+                </div>
+                <button id="hide-golf-holes-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-golf-holes-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-golf-holes-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('golf_holes') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-golf-holes-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-golf-holes-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示喷罐位置弹窗
+        function showSprayImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/spray/spray_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'spray-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #2196F3;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #2196F3;">
+                    🎨 喷罐位置 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}"
+                     alt="喷罐位置 #${sequenceNumber}"
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #2196F3;">
+                    <div style="font-weight: bold; color: #2196F3; margin-bottom: 5px;">🎯 收集说明</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        找到喷罐位置，收集喷罐道具！
+                    </div>
+                </div>
+                <button id="hide-spray-btn"
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #2196F3; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-spray-btn"
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-spray-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('spray') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#4CAF50';
+                         hideBtn.id = 'show-spray-btn';
+                           
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-spray-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示特技跳跃点弹窗
+        function showStuntJumpsImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/stunt_jumps/stunt_jumps_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'stunt-jumps-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #388E3C;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #388E3C;">
+                    🚀 特技跳跃点 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}"
+                     alt="特技跳跃点 #${sequenceNumber}"
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #388E3C;">
+                    <div style="font-weight: bold; color: #388E3C; margin-bottom: 5px;">🎯 挑战说明</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        驾驶车辆完成特技跳跃，获得高分和奖励！
+                    </div>
+                </div>
+                <button id="hide-stunt-jumps-btn"
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #388E3C; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-stunt-jumps-btn"
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-stunt-jumps-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('stunt_jumps') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-stunt-jumps-btn';
+                          
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-stunt-jumps-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        function showSnowmenImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/snowmen/snowman_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'snowmen-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #03A9F4;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #0288D1;">
+                    ⛄ 雪人 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="雪人 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #03A9F4;">
+                    <div style="font-weight: bold; color: #0288D1; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集所有雪人可获得冬季主题奖励
+                    </div>
+                </div>
+                <button id="hide-snowmen-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #03A9F4; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-snowmen-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-snowmen-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('snowmen') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-snowmen-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-snowmen-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示杰拉德包裹图片弹窗
+        function showDeadDropImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/dead_drop/dead_drop_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'dead-drop-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #9C6EAF;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #9C6EAF;">
+                    📦 杰拉德包裹 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="杰拉德包裹 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #9C6EAF;">
+                    <div style="font-weight: bold; color: #9C6EAF; margin-bottom: 5px;">🎯 任务说明</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        杰拉德提供的秘密包裹投递点，完成可获得丰厚奖励
+                    </div>
+                </div>
+                <button id="hide-dead-drop-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #9C6EAF; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-dead-drop-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-dead-drop-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('dead_drop') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-dead-drop-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-dead-drop-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 显示有机坊产品图片弹窗
+        function showOrganicFarmImage(index) {
+            // 序号从1开始
+            const sequenceNumber = index + 1;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/ld_organics/ld_organics_${sequenceNumber.toString().padStart(2, '0')}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'organic-farm-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #4CAF50;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #2E7D32;">
+                    🌿 有机坊产品 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}" 
+                     alt="有机坊产品 #${sequenceNumber}" 
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #4CAF50;">
+                    <div style="font-weight: bold; color: #2E7D32; margin-bottom: 5px;">🎯 收集奖励</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        收集全部有机坊产品可获得特殊衣服和帽子奖励！
+                    </div>
+                </div>
+                <button id="hide-organic-popup-btn" 
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #4CAF50; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-organic-popup-btn" 
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-organic-popup-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     if (img && img.src && img.src.includes('organic_farm') && marker.dataset.index == index) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-organic-popup-btn';
+                         
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             const currentMarker = document.querySelector(`.item-marker[data-index="${index}"]`);
+                             if (currentMarker) {
+                                 currentMarker.style.opacity = '1';
+                             }
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-organic-popup-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+
+        // 物品类型选择事件
+        itemTypeSelect.addEventListener('change', (e) => {
+            currentItemType = e.target.value;
+            if (currentItemType) {
+                updateItemMarkers();
+            } else {
+                // 清除所有标记
+                itemMarkers.forEach(marker => marker.remove());
+                itemMarkers = [];
+            }
+        });
+
+        // 地图事件
+        map.on('move', updateTilePanePosition); // 改为move事件实现实时跟随
+        map.on('moveend', updateTilePanePosition);
+        map.on('zoomend', () => {
+            const z = map.getZoom();
+            const centerPixel = map.project(map.getCenter(), z);
+            resetViewForZoom(z, { x: centerPixel.x, y: centerPixel.y });
+            updateTilePanePosition();
+            probeTilesForStyleAndZoom(currentStyle, z);
+        });
+
+        // 地图点击事件 - 检测坐标值
+        const mapContainer = document.getElementById('map-container');
+        mapContainer.addEventListener('click', (e) => {
+            // 获取点击位置相对于地图容器的坐标
+            const rect = mapContainer.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+            
+            const z = map.getZoom();
+            const level = getLevelByZoom(z);
+            if (!level) return;
+            
+            const totalWidth = level.cols * TILE_SIZE;
+            const totalHeight = level.rows * TILE_SIZE;
+            
+            // 获取地图容器的变换信息
+            const transform = tilePaneDom.style.transform;
+            const translateX = parseInt(transform.match(/translate\(([-\d.]+)px/)[1]) || 0;
+            const translateY = parseInt(transform.match(/translate\([-\d.]+px,\s*([-\d.]+)px/)[1]) || 0;
+            
+            // 计算点击位置在瓦片容器中的像素坐标
+            const tileX = clickX - translateX;
+            const tileY = clickY - translateY;
+            
+            // 将像素坐标转换为游戏坐标
+            const percentX = tileX / totalWidth;
+            const percentY = tileY / totalHeight;
+            
+            const gameX = GAME_LEFT + percentX * (GAME_RIGHT - GAME_LEFT);
+            const gameY = GAME_TOP - percentY * (GAME_TOP - GAME_BOTTOM);
+            
+            console.log('点击坐标:', {
+                container: { x: clickX, y: clickY },
+                tile: { x: tileX, y: tileY },
+                game: { x: gameX.toFixed(2), y: gameY.toFixed(2) }
+            });
+
+            // 检测是否点击在武器厢型车附近
+            checkGunVanClick(gameX, gameY);
+            
+            // 检测是否点击在街头毒贩附近
+            checkStreetDealersClick(gameX, gameY);
+            
+            // 检测是否点击在有机坊产品附近
+            checkOrganicFarmClick(gameX, gameY);
+            
+            // 检测是否点击在信号干扰器附近
+            checkSignalJammerClick(gameX, gameY);
+            
+            // 检测是否点击在南瓜灯附近
+            checkJackOLanternClick(gameX, gameY);
+            
+            // 检测是否点击在纸牌附近
+            checkPlayingCardsClick(gameX, gameY);
+            
+            // 检测是否点击在吞云吐雾馆产品附近
+            checkSmokeProductClick(gameX, gameY);
+            
+            // 检测是否点击在手办附近
+            checkActionFiguresClick(gameX, gameY);
+            
+            // 检测是否点击在元宝附近
+            checkYuanbaoClick(gameX, gameY);
+            
+            // 检测是否点击在沉船附近
+            checkShipwrecksClick(gameX, gameY);
+            
+            // 检测是否点击在电话暗杀附近
+            checkPayphoneHitsClick(gameX, gameY);
+            
+            // 检测是否点击在高尔夫球洞附近
+            checkGolfHolesClick(gameX, gameY);
+            
+            // 检测是否点击在雪人附近
+            checkSnowmenClick(gameX, gameY);
+            
+            // 检测是否点击在特技跳跃点附近
+            checkStuntJumpsClickNew(gameX, gameY);
+            
+            // 检测是否点击在杰拉德包裹附近
+            checkDeadDropClick(gameX, gameY);
+            
+            // 检测是否点击在LS涂鸦附近
+            checkLSTagsClick(gameX, gameY);
+            
+            // 检测是否点击在喷罐附近
+            checkSprayClickNew(gameX, gameY);
+        });
+
+        // 检测武器厢型车点击
+        function checkGunVanClick(clickX, clickY) {
+            const GUN_VAN_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示武器厢型车
+            if (currentItemType === 'gun_van' && itemData.gun_van) {
+                // 检查点击位置是否在任意武器厢型车附近
+                const nearbyVan = itemData.gun_van.find(van => {
+                    const distance = Math.sqrt(Math.pow(van.x - clickX, 2) + Math.pow(van.y - clickY, 2));
+                    return distance <= GUN_VAN_RADIUS;
+                });
+
+                if (nearbyVan) {
+                    console.log('点击了武器厢型车附近:', nearbyVan.name);
+                    showGunVanWeapons();
+                }
+            }
+        }
+
+        // 检测街头毒贩点击
+        function checkStreetDealersClick(clickX, clickY) {
+            const STREET_DEALER_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示街头毒贩
+            if (currentItemType === 'street_dealers' && itemData.street_dealers) {
+                // 检查点击位置是否在任意街头毒贩附近
+                const nearbyDealer = itemData.street_dealers.find(dealer => {
+                    const distance = Math.sqrt(Math.pow(dealer.x - clickX, 2) + Math.pow(dealer.y - clickY, 2));
+                    return distance <= STREET_DEALER_RADIUS;
+                });
+
+                if (nearbyDealer) {
+                    console.log('点击了街头毒贩附近:', nearbyDealer.name);
+                    showStreetDealersInfo();
+                }
+            }
+        }
+
+        // 检测有机坊产品点击
+        function checkOrganicFarmClick(clickX, clickY) {
+            const ORGANIC_FARM_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示有机坊产品
+            if (currentItemType === 'ld_organics_products' && itemData.ld_organics_products) {
+                // 检查点击位置是否在任意有机坊产品附近
+                const nearbyProduct = itemData.ld_organics_products.find((product, index) => {
+                    const distance = Math.sqrt(Math.pow(product.x - clickX, 2) + Math.pow(product.y - clickY, 2));
+                    return distance <= ORGANIC_FARM_RADIUS;
+                });
+
+                if (nearbyProduct) {
+                    console.log('点击了有机坊产品附近:', nearbyProduct.name);
+                    // 找到对应的索引
+                    const productIndex = itemData.ld_organics_products.findIndex(product => 
+                        product.x === nearbyProduct.x && product.y === nearbyProduct.y
+                    );
+                    showOrganicFarmImage(productIndex);
+                }
+            }
+        }
+
+        // 检测信号干扰器点击
+        function checkSignalJammerClick(clickX, clickY) {
+            const SIGNAL_JAMMER_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示信号干扰器
+            if (currentItemType === 'signal_jammers' && itemData.signal_jammers) {
+                // 检查点击位置是否在任意信号干扰器附近
+                const nearbyJammer = itemData.signal_jammers.find((jammer, index) => {
+                    const distance = Math.sqrt(Math.pow(jammer.x - clickX, 2) + Math.pow(jammer.y - clickY, 2));
+                    return distance <= SIGNAL_JAMMER_RADIUS;
+                });
+
+                if (nearbyJammer) {
+                    console.log('点击了信号干扰器附近:', nearbyJammer.name);
+                    // 找到对应的索引
+                    const jammerIndex = itemData.signal_jammers.findIndex(jammer => 
+                        jammer.x === nearbyJammer.x && jammer.y === nearbyJammer.y
+                    );
+                    showSignalJammerImage(jammerIndex);
+                }
+            }
+        }
+
+        // 检测南瓜灯点击
+        function checkJackOLanternClick(clickX, clickY) {
+            const JACK_O_LANTERN_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示南瓜灯
+            if (currentItemType === 'jack_o_lanterns' && itemData.jack_o_lanterns) {
+                // 检查点击位置是否在任意南瓜灯附近
+                const nearbyLantern = itemData.jack_o_lanterns.find((lantern, index) => {
+                    const distance = Math.sqrt(Math.pow(lantern.x - clickX, 2) + Math.pow(lantern.y - clickY, 2));
+                    return distance <= JACK_O_LANTERN_RADIUS;
+                });
+
+                if (nearbyLantern) {
+                    console.log('点击了南瓜灯附近:', nearbyLantern.name);
+                    // 找到对应的索引
+                    const lanternIndex = itemData.jack_o_lanterns.findIndex(lantern => 
+                        lantern.x === nearbyLantern.x && lantern.y === nearbyLantern.y
+                    );
+                    showJackOLanternImage(lanternIndex);
+                }
+            }
+        }
+        
+        // 检测LS涂鸦点击
+        function checkLSTagsClick(clickX, clickY) {
+            const LS_TAGS_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示LS涂鸦
+            if (currentItemType === 'ls_tags' && itemData.ls_tags) {
+                // 检查点击位置是否在任意LS涂鸦附近
+                const nearbyTag = itemData.ls_tags.find((tag, index) => {
+                    const distance = Math.sqrt(Math.pow(tag.x - clickX, 2) + Math.pow(tag.y - clickY, 2));
+                    return distance <= LS_TAGS_RADIUS;
+                });
+
+                if (nearbyTag) {
+                    console.log('点击了LS涂鸦附近:', nearbyTag.name || `LS涂鸦 #${nearbyTag.sequenceNumber}`);
+                    showLSTagsImage(nearbyTag);
+                }
+            }
+        }
+        
+        // 显示LS涂鸦弹窗
+        function showLSTagsImage(tag) {
+            // 使用API返回的编号数字
+            const sequenceNumber = tag.sequenceNumber;
+            const imageUrl = `https://gtamap.antwen.com/collectibles_images/ls_tags/ls_tags_${sequenceNumber}.webp`;
+            
+            // 创建弹窗
+            const popup = document.createElement('div');
+            popup.className = 'ls-tags-popup';
+            popup.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: white;
+                border: 3px solid #FF5722;
+                border-radius: 12px;
+                padding: 20px;
+                z-index: 10000;
+                max-width: 80vw;
+                max-height: 80vh;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+                font-family: Arial, sans-serif;
+                text-align: center;
+            `;
+
+            // 弹窗内容
+            popup.innerHTML = `
+                <div style="margin-bottom: 15px; font-size: 20px; font-weight: bold; color: #E64A19;">
+                    🎨 LS涂鸦 #${sequenceNumber}
+                </div>
+                <img src="${imageUrl}"
+                     alt="LS涂鸦 #${sequenceNumber}"
+                     style="max-width: 100%; max-height: 60vh; border-radius: 8px; margin-bottom: 15px;">
+                <div style="margin-bottom: 15px; color: #666; font-size: 14px;">
+                    可在上图位置找到！
+                </div>
+                <div style="margin: 15px 0; padding: 12px; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #FF5722;">
+                    <div style="font-weight: bold; color: #E64A19; margin-bottom: 5px;">🎯 收集说明</div>
+                    <div style="color: #666; font-size: 14px; line-height: 1.4;">
+                        找到并收集所有LS涂鸦，解锁独特奖励！
+                    </div>
+                </div>
+                <button id="hide-ls-tags-btn"
+                        style="padding: 10px 20px; margin-right: 10px;
+                               background: #FF5722; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    隐藏标记
+                </button>
+                <button id="close-ls-tags-btn"
+                        style="padding: 10px 20px; 
+                               background: #f44336; color: white; 
+                               border: none; border-radius: 6px; 
+                               cursor: pointer; font-size: 16px;
+                               transition: background-color 0.3s;">
+                    关闭
+                </button>
+            `;
+
+            // 添加到页面
+            document.body.appendChild(popup);
+
+            // 添加隐藏按钮事件监听
+            const hideBtn = popup.querySelector('#hide-ls-tags-btn');
+            hideBtn.addEventListener('click', () => {
+                 // 找到对应的标记并设置透明度为25%
+                 document.querySelectorAll('.item-marker').forEach(marker => {
+                     const img = marker.querySelector('img');
+                     const markerIndex = parseInt(marker.dataset.index);
+                     const itemTag = itemData.ls_tags[markerIndex];
+                     if (img && img.src && img.src.includes('ls_tags') && itemTag && itemTag.sequenceNumber === tag.sequenceNumber) {
+                         marker.style.opacity = '0.25';
+                         // 将隐藏按钮改为显示按钮
+                         hideBtn.textContent = '显示';
+                         hideBtn.style.background = '#2196F3';
+                         hideBtn.id = 'show-ls-tags-btn';
+                            
+                         // 移除旧的点击事件，添加新的显示事件
+                         const newShowBtn = hideBtn.cloneNode(true);
+                         hideBtn.replaceWith(newShowBtn);
+                         newShowBtn.addEventListener('click', () => {
+                             // 恢复透明度为100%
+                             document.querySelectorAll('.item-marker').forEach(m => {
+                                 const mImg = m.querySelector('img');
+                                 const mIndex = parseInt(m.dataset.index);
+                                 const mTag = itemData.ls_tags[mIndex];
+                                 if (mImg && mImg.src && mImg.src.includes('ls_tags') && mTag && mTag.sequenceNumber === tag.sequenceNumber) {
+                                     m.style.opacity = '1';
+                                 }
+                             });
+                             popup.remove();
+                         });
+                     }
+                 });
+             });
+
+            // 添加关闭按钮事件监听
+            const closeBtn = popup.querySelector('#close-ls-tags-btn');
+            closeBtn.addEventListener('click', () => {
+                popup.remove();
+            });
+
+            // 点击弹窗外部关闭
+            popup.addEventListener('click', (e) => e.stopPropagation());
+            
+            // 使用setTimeout延迟添加document点击事件，避免立即触发
+            setTimeout(() => {
+                const closePopupHandler = (e) => {
+                    if (!popup.contains(e.target)) {
+                        popup.remove();
+                        document.removeEventListener('click', closePopupHandler);
+                    }
+                };
+                document.addEventListener('click', closePopupHandler);
+            }, 100);
+        }
+        
+        // 检测纸牌点击
+        function checkPlayingCardsClick(clickX, clickY) {
+            const PLAYING_CARDS_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示纸牌
+            if (currentItemType === 'playing_cards' && itemData.playing_cards) {
+                // 检查点击位置是否在任意纸牌附近
+                const nearbyCard = itemData.playing_cards.find((card, index) => {
+                    const distance = Math.sqrt(Math.pow(card.x - clickX, 2) + Math.pow(card.y - clickY, 2));
+                    return distance <= PLAYING_CARDS_RADIUS;
+                });
+
+                if (nearbyCard) {
+                    console.log('点击了纸牌附近:', nearbyCard.name);
+                    // 找到对应的索引
+                    const cardIndex = itemData.playing_cards.findIndex(card => 
+                        card.x === nearbyCard.x && card.y === nearbyCard.y
+                    );
+                    showPlayingCardsImage(cardIndex);
+                }
+            }
+        }
+        
+        // 检测吞云吐雾馆产品点击
+        function checkSmokeProductClick(clickX, clickY) {
+            const SMOKE_PRODUCT_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示吞云吐雾馆产品
+            if (currentItemType === 'smoke_on_the_water_product' && itemData.smoke_on_the_water_product) {
+                // 检查点击位置是否在任意吞云吐雾馆产品附近
+                const nearbyProduct = itemData.smoke_on_the_water_product.find((product, index) => {
+                    const distance = Math.sqrt(Math.pow(product.x - clickX, 2) + Math.pow(product.y - clickY, 2));
+                    return distance <= SMOKE_PRODUCT_RADIUS;
+                });
+
+                if (nearbyProduct) {
+                    console.log('点击了吞云吐雾馆产品附近:', nearbyProduct.name);
+                    // 找到对应的索引
+                    const productIndex = itemData.smoke_on_the_water_product.findIndex(product => 
+                        product.x === nearbyProduct.x && product.y === nearbyProduct.y
+                    );
+                    showSmokeProductImage(productIndex);
+                }
+            }
+        }
+        
+        // 检测手办点击
+        function checkActionFiguresClick(clickX, clickY) {
+            const ACTION_FIGURES_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示手办
+            if (currentItemType === 'action_figures' && itemData.action_figures) {
+                // 检查点击位置是否在任意手办附近
+                const nearbyFigure = itemData.action_figures.find((figure, index) => {
+                    const distance = Math.sqrt(Math.pow(figure.x - clickX, 2) + Math.pow(figure.y - clickY, 2));
+                    return distance <= ACTION_FIGURES_RADIUS;
+                });
+
+                if (nearbyFigure) {
+                    console.log('点击了手办附近:', nearbyFigure.name);
+                    // 找到对应的索引
+                    const figureIndex = itemData.action_figures.findIndex(figure => 
+                        figure.x === nearbyFigure.x && figure.y === nearbyFigure.y
+                    );
+                    showActionFiguresImage(figureIndex);
+                }
+            }
+        }
+        
+        // 检测元宝点击
+        function checkYuanbaoClick(clickX, clickY) {
+            const YUANBAO_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示元宝
+            if (currentItemType === 'yuanbao' && itemData.yuanbao) {
+                // 检查点击位置是否在任意元宝附近
+                const nearbyYuanbao = itemData.yuanbao.find((yuanbao, index) => {
+                    const distance = Math.sqrt(Math.pow(yuanbao.x - clickX, 2) + Math.pow(yuanbao.y - clickY, 2));
+                    return distance <= YUANBAO_RADIUS;
+                });
+
+                if (nearbyYuanbao) {
+                    console.log('点击了元宝附近:', nearbyYuanbao.name);
+                    // 找到对应的索引
+                    const yuanbaoIndex = itemData.yuanbao.findIndex(yuanbao => 
+                        yuanbao.x === nearbyYuanbao.x && yuanbao.y === nearbyYuanbao.y
+                    );
+                    showYuanbaoImage(yuanbaoIndex);
+                }
+            }
+        }
+        
+        // 检测沉船点击
+        function checkShipwrecksClick(clickX, clickY) {
+            const SHIPWRECKS_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示沉船
+            if (currentItemType === 'shipwrecked' && itemData.shipwrecked) {
+                // 检查点击位置是否在任意沉船附近
+                const nearbyShipwreck = itemData.shipwrecked.find((shipwreck, index) => {
+                    const distance = Math.sqrt(Math.pow(shipwreck.x - clickX, 2) + Math.pow(shipwreck.y - clickY, 2));
+                    return distance <= SHIPWRECKS_RADIUS;
+                });
+
+                if (nearbyShipwreck) {
+                    console.log('点击了沉船附近:', nearbyShipwreck.name);
+                    // 找到对应的索引
+                    const shipwreckIndex = itemData.shipwrecked.findIndex(shipwreck => 
+                        shipwreck.x === nearbyShipwreck.x && shipwreck.y === nearbyShipwreck.y
+                    );
+                    showShipwrecksImage(shipwreckIndex);
+                }
+            }
+        }
+        
+        // 检测电话暗杀点击
+        function checkPayphoneHitsClick(clickX, clickY) {
+            const PAYPHONE_HITS_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示电话暗杀
+            if (currentItemType === 'payphone_hits' && itemData.payphone_hits) {
+                // 检查点击位置是否在任意电话暗杀附近
+                const nearbyPayphoneHit = itemData.payphone_hits.find((payphoneHit, index) => {
+                    const distance = Math.sqrt(Math.pow(payphoneHit.x - clickX, 2) + Math.pow(payphoneHit.y - clickY, 2));
+                    return distance <= PAYPHONE_HITS_RADIUS;
+                });
+
+                if (nearbyPayphoneHit) {
+                    console.log('点击了电话暗杀附近:', nearbyPayphoneHit.name);
+                    // 找到对应的索引
+                    const payphoneHitIndex = itemData.payphone_hits.findIndex(payphoneHit => 
+                        payphoneHit.x === nearbyPayphoneHit.x && payphoneHit.y === nearbyPayphoneHit.y
+                    );
+                    showPayphoneHitsImage(payphoneHitIndex);
+                }
+            }
+        }
+        
+        // 检测高尔夫球洞点击
+        function checkGolfHolesClick(clickX, clickY) {
+            const GOLF_HOLES_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示高尔夫球洞
+            if (currentItemType === 'golf_holes' && itemData.golf_holes) {
+                // 检查点击位置是否在任意高尔夫球洞附近
+                const nearbyGolfHole = itemData.golf_holes.find((golfHole, index) => {
+                    const distance = Math.sqrt(Math.pow(golfHole.x - clickX, 2) + Math.pow(golfHole.y - clickY, 2));
+                    return distance <= GOLF_HOLES_RADIUS;
+                });
+
+                if (nearbyGolfHole) {
+                    console.log('点击了高尔夫球洞附近:', nearbyGolfHole.name);
+                    // 找到对应的索引
+                    const golfHoleIndex = itemData.golf_holes.findIndex(golfHole => 
+                        golfHole.x === nearbyGolfHole.x && golfHole.y === nearbyGolfHole.y
+                    );
+                    showGolfHolesImage(golfHoleIndex);
+                }
+            }
+        }
+        
+        // 检测雪人点击
+        function checkSnowmenClick(clickX, clickY) {
+            const SNOWMEN_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示雪人
+            if (currentItemType === 'snowmen' && itemData.snowmen) {
+                // 检查点击位置是否在任意雪人附近
+                const nearbySnowman = itemData.snowmen.find((snowman, index) => {
+                    const distance = Math.sqrt(Math.pow(snowman.x - clickX, 2) + Math.pow(snowman.y - clickY, 2));
+                    return distance <= SNOWMEN_RADIUS;
+                });
+
+                if (nearbySnowman) {
+                    console.log('点击了雪人附近:', nearbySnowman.name);
+                    // 找到对应的索引
+                    const snowmanIndex = itemData.snowmen.findIndex(snowman => 
+                        snowman.x === nearbySnowman.x && snowman.y === nearbySnowman.y
+                    );
+                    showSnowmenImage(snowmanIndex);
+                }
+            }
+        }
+        
+        // 检测杰拉德包裹点击
+        function checkDeadDropClick(clickX, clickY) {
+            const DEAD_DROP_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示杰拉德包裹
+            if (currentItemType === 'dead_drop' && itemData.dead_drop) {
+                // 检查点击位置是否在任意杰拉德包裹附近
+                const nearbyDeadDrop = itemData.dead_drop.find((deadDrop, index) => {
+                    const distance = Math.sqrt(Math.pow(deadDrop.x - clickX, 2) + Math.pow(deadDrop.y - clickY, 2));
+                    return distance <= DEAD_DROP_RADIUS;
+                });
+
+                if (nearbyDeadDrop) {
+                    console.log('点击了杰拉德包裹附近:', nearbyDeadDrop.name);
+                    // 找到对应的索引
+                    const deadDropIndex = itemData.dead_drop.findIndex(deadDrop => 
+                        deadDrop.x === nearbyDeadDrop.x && deadDrop.y === nearbyDeadDrop.y
+                    );
+                    showDeadDropImage(deadDropIndex);
+                }
+            }
+        }
+        
+        // 检测喷罐位置点击
+        function checkSprayClick(e) {
+            const marker = e.target.closest('.item-marker');
+            if (!marker) return;
+            
+            // 获取索引
+            const index = parseInt(marker.dataset.index);
+            
+            // 显示物品信息
+            if (itemData.spray && itemData.spray[index]) {
+                showItemInfo(itemData.spray[index], 'spray', index);
+                
+                // 显示喷罐位置图片弹窗
+                showSprayImage(index);
+            }
+        }
+
+        // 检测特技跳跃点点击（用于地图坐标检测）
+        function checkStuntJumpsClickNew(clickX, clickY) {
+            const STUNT_JUMP_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示特技跳跃点
+            if (currentItemType === 'stunt_jumps' && itemData.stunt_jumps) {
+                // 检查点击位置是否在任意特技跳跃点附近
+                const nearbyJump = itemData.stunt_jumps.find(jump => {
+                    const distance = Math.sqrt(Math.pow(jump.x - clickX, 2) + Math.pow(jump.y - clickY, 2));
+                    return distance <= STUNT_JUMP_RADIUS;
+                });
+
+                if (nearbyJump) {
+                    console.log('点击了特技跳跃点附近:', nearbyJump.name);
+                    // 找到对应的索引
+                    const jumpIndex = itemData.stunt_jumps.findIndex(jump => 
+                        jump.x === nearbyJump.x && jump.y === nearbyJump.y
+                    );
+                    
+                    showItemInfo(nearbyJump, 'stunt_jumps', jumpIndex);
+                    
+                    // 显示特技跳跃点图片弹窗
+                    if (typeof showStuntJumpsImage === 'function') {
+                        showStuntJumpsImage(jumpIndex);
+                    }
+                }
+            }
+        }
+        
+        // 检测喷罐点击（用于地图坐标检测）
+        function checkSprayClickNew(clickX, clickY) {
+            const SPRAY_RADIUS = 100; // 检测半径100单位
+            
+            // 检查当前是否显示喷罐位置
+            if (currentItemType === 'spray' && itemData.spray) {
+                // 检查点击位置是否在任意喷罐附近
+                const nearbySpray = itemData.spray.find(spray => {
+                    const distance = Math.sqrt(Math.pow(spray.x - clickX, 2) + Math.pow(spray.y - clickY, 2));
+                    return distance <= SPRAY_RADIUS;
+                });
+
+                if (nearbySpray) {
+                    console.log('点击了喷罐附近:', nearbySpray.name);
+                    // 找到对应的索引
+                    const sprayIndex = itemData.spray.findIndex(spray => 
+                        spray.x === nearbySpray.x && spray.y === nearbySpray.y
+                    );
+
+                    // 显示物品信息
+                    if (itemData.spray && itemData.spray[sprayIndex]) {
+                        showItemInfo(itemData.spray[sprayIndex], 'spray', sprayIndex);
+                        
+                        // 显示喷罐位置图片弹窗
+                        showSprayImage(sprayIndex);
+                    }
+                }
+            }
+        }
+
+        // 显示武器厢型车武器信息
+        function showGunVanWeapons() {
+
+            // 从API动态获取武器信息
+            fetch('/api/items/gun-van')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        displayGunVanWeapons(data.data.message);
+                    } else {
+                        console.error('获取武器厢型车信息失败:', data.error);
+                        alert('获取武器信息失败，请稍后重试');
+                    }
+                })
+                .catch(error => {
+                    console.error('API请求错误:', error);
+                    alert('网络请求失败，请检查网络连接');
+                });
+
+            function displayGunVanWeapons(message) {
+                // 解析API返回的消息来提取武器信息
+                const lines = message.split('\n');
+                const weapons = [];
+                const throwables = [];
+                let currentSection = '';
+
+                lines.forEach(line => {
+                    if (line.includes('武器:')) {
+                        currentSection = 'weapons';
+                    } else if (line.includes('投掷物:')) {
+                        currentSection = 'throwables';
+                    } else if (line.trim() && line.includes('-')) {
+                        const match = line.match(/- (.+?) \((\d+)折\)/);
+                        if (match) {
+                            const weaponName = match[1];
+                            const discountText = match[2] + '折';
+                            
+                            const weaponEntry = {
+                                name: weaponName,
+                                discountText: discountText
+                            };
+
+                            if (currentSection === 'weapons') {
+                                weapons.push(weaponEntry);
+                            } else if (currentSection === 'throwables') {
+                                throwables.push(weaponEntry);
+                            }
+                        }
+                    }
+                });
+
+                // 创建弹窗
+                const popup = document.createElement('div');
+                popup.className = 'gun-van-popup';
+                popup.style.cssText = `
+                    position: absolute;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    background: white;
+                    border: 2px solid #333;
+                    border-radius: 8px;
+                    padding: 20px;
+                    z-index: 1000;
+                    max-width: 400px;
+                    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+                    font-family: Arial, sans-serif;
+                `;
+
+                // 弹窗内容
+                popup.innerHTML = `
+                    <div style="margin-bottom: 15px; font-size: 18px; font-weight: bold; color: #333;">
+                        🚐 武器厢型车商品信息
+                    </div>
+                    <div style="margin-bottom: 10px; font-weight: bold; color: #555;">主武器:</div>
+                    ${weapons.map(weapon => 
+                            `<div style="margin: 5px 0; color: #666;">
+                                ${weapon.name} - <span style="color: #e74c3c;">${weapon.discountText}</span>
+                            </div>`
+                        ).join('')}
+                        <div style="margin: 10px 0; font-weight: bold; color: #555;">投掷武器:</div>
+                        ${throwables.map(throwable => 
+                            `<div style="margin: 5px 0; color: #666;">
+                                ${throwable.name} - <span style="color: #e74c3c;">${throwable.discountText}</span>
+                            </div>`
+                        ).join('')}
+                        <div style="margin-top: 15px; color: #666;">
+                            防弹衣: <span style="color: #e74c3c;">9折</span>
+                        </div>
+                    <button id="close-popup-btn" 
+                            style="margin-top: 15px; padding: 8px 16px; 
+                                   background: #e74c3c; color: white; 
+                                   border: none; border-radius: 4px; 
+                                   cursor: pointer;">
+                        关闭
+                    </button>
+                `;
+
+                // 添加关闭按钮事件监听
+                const closeBtn = popup.querySelector('#close-popup-btn');
+                closeBtn.addEventListener('click', () => {
+                    popup.remove();
+                });
+
+                // 添加到页面
+                document.body.appendChild(popup);
+
+                // 点击弹窗外部关闭
+                popup.addEventListener('click', (e) => e.stopPropagation());
+                
+                // 使用setTimeout延迟添加document点击事件，避免立即触发
+                setTimeout(() => {
+                    const closePopupHandler = (e) => {
+                        if (!popup.contains(e.target)) {
+                            popup.remove();
+                            document.removeEventListener('click', closePopupHandler);
+                        }
+                    };
+                    document.addEventListener('click', closePopupHandler);
+                }, 100);
+            }
+        }
+
+        // 显示街头毒贩信息
+        function showStreetDealersInfo() {
+            // 从API动态获取街头毒贩信息
+            fetch('/api/items/street-dealers')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.success) {
+                        displayStreetDealersInfo(data.data.message);
+                    } else {
+                        console.error('获取街头毒贩信息失败:', data.error);
+                        alert('获取街头毒贩信息失败，请稍后重试');
+                    }
+                })
+                .catch(error => {
+                    console.error('API请求错误:', error);
+                    alert('网络请求失败，请检查网络连接');
+                });
+
+            function displayStreetDealersInfo(message) {
+                // 创建弹窗
+                const popup = document.createElement('div');
+                popup.className = 'street-dealers-popup';
+                popup.style.cssText = `
+                    position: absolute;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    background: white;
+                    border: 2px solid #333;
+                    border-radius: 8px;
+                    padding: 20px;
+                    z-index: 1000;
+                    max-width: 500px;
+                    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+                    font-family: Arial, sans-serif;
+                    max-height: 80vh;
+                    overflow-y: auto;
+                `;
+
+                // 弹窗内容
+                popup.innerHTML = `
+                    <div style="margin-bottom: 15px; font-size: 18px; font-weight: bold; color: #333;">
+                        💊 街头毒贩商品信息
+                    </div>
+                    <div style="white-space: pre-line; line-height: 1.5; color: #666;">
+                        ${message.replace(/\n/g, '<br>')}
+                    </div>
+                    <button id="close-popup-btn" 
+                            style="margin-top: 15px; padding: 8px 16px; 
+                                   background: #e74c3c; color: white; 
+                                   border: none; border-radius: 4px; 
+                                   cursor: pointer;">
+                        关闭
+                    </button>
+                `;
+
+                // 添加关闭按钮事件监听
+                const closeBtn = popup.querySelector('#close-popup-btn');
+                closeBtn.addEventListener('click', () => {
+                    popup.remove();
+                });
+
+                // 添加到页面
+                document.body.appendChild(popup);
+
+                // 点击弹窗外部关闭
+                popup.addEventListener('click', (e) => e.stopPropagation());
+                
+                // 使用setTimeout延迟添加document点击事件，避免立即触发
+                setTimeout(() => {
+                    const closePopupHandler = (e) => {
+                        if (!popup.contains(e.target)) {
+                            popup.remove();
+                            document.removeEventListener('click', closePopupHandler);
+                        }
+                    };
+                    document.addEventListener('click', closePopupHandler);
+                }, 100);
+            }
+        }
+
+        // 初始加载
+        map.whenReady(() => {
+            updateTilePanePosition();
+            updateOriginMarker();
+            probeTilesForStyleAndZoom(currentStyle, map.getZoom());
+            loadItemData().then(() => {
+                console.log('物品数据加载完成');
+            });
+            
+            // 初始化游戏时间和天气显示
+            initGameTimeWeatherDisplay();
+        });
+
+        window.addEventListener('resize', () => {
+            resetViewForZoom(map.getZoom());
+            updateTilePanePosition();
+        });
+
+        // 瓦片文件检测（保持原逻辑）
+        async function probeTilesForStyleAndZoom(style, zoom) {
+            // ... 原有代码保持不变
+        }
+
+        // 样式选择事件
+        styleSelect.addEventListener('change', (e) => {
+            currentStyle = e.target.value;
+            tileLayer.redraw();
+            probeTilesForStyleAndZoom(currentStyle, map.getZoom());
+        });
+
+        // 初始探测
+        setTimeout(() => {
+            probeTilesForStyleAndZoom(currentStyle, map.getZoom());
+        }, 300);
+
+        // 游戏时间和天气显示功能
+        function initGameTimeWeatherDisplay() {
+            // 添加样式
+            const style = document.createElement('style');
+            style.textContent = `
+                #game-time-weather {
+                    position: absolute;
+                    bottom: 15px;
+                    right: 15px;
+                    background: rgba(20, 20, 20, 0.85);
+                    padding: 8px 12px;
+                    border-radius: 8px;
+                    border: 1px solid #444;
+                    z-index: 700;
+                    font-size: 18px;
+                    color: white;
+                    box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+                }
+                
+                #vertical-links {
+                    position: absolute;
+                    bottom: 80px;
+                    right: 15px;
+                    background: rgba(20, 20, 20, 0.85);
+                    padding: 8px 0;
+                    border-radius: 8px;
+                    border: 1px solid #444;
+                    z-index: 700;
+                    font-size: 16px;
+                    box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                }
+                
+                #vertical-links a {
+                    color: #ffcc00;
+                    text-decoration: none;
+                    padding: 6px 12px;
+                    margin: 2px 0;
+                    transition: all 0.3s ease;
+                    white-space: nowrap;
+                }
+                
+                #vertical-links a:hover {
+                    color: white;
+                    background: rgba(255, 204, 0, 0.2);
+                }
+            `;
+            document.head.appendChild(style);
+
+            // 创建竖向链接区域
+            const linksContainer = document.createElement('div');
+            linksContainer.id = 'vertical-links';
+            
+            const link1 = document.createElement('a');
+            link1.href = 'https://www.antwen.com';
+            link1.target = '_blank';
+            link1.textContent = '安稳';
+            
+            const link2 = document.createElement('a');
+            link2.href = 'https://vehicles.antwen.com';
+            link2.target = '_blank';
+            link2.textContent = '车辆';
+            
+            const link3 = document.createElement('a');
+            link3.href = 'https://share.antwen.com';
+            link3.target = '_blank';
+            link3.textContent = '文件';
+            
+            linksContainer.appendChild(link1);
+            linksContainer.appendChild(link2);
+            linksContainer.appendChild(link3);
+            document.getElementById('map-container').appendChild(linksContainer);
+
+            // 创建显示元素
+            const displayElement = document.createElement('div');
+            displayElement.id = 'game-time-weather';
+            displayElement.textContent = '🕐 加载中...';
+            document.getElementById('map-container').appendChild(displayElement);
+
+            // 获取并显示游戏时间和天气
+            function updateGameTimeWeather() {
+                fetch('/api/game/time-weather')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            const { weekday, time } = data.data;
+                            
+                            // 根据天气设置emoji
+                            let weatherEmoji = '🌤️';
+                            const weather = data.data.weatherDetail.toLowerCase();
+                            if (weather.includes('雨') || weather.includes('rain')) {
+                                weatherEmoji = '🌧️';
+                            } else if (weather.includes('雷') || weather.includes('thunder')) {
+                                weatherEmoji = '⛈️';
+                            } else if (weather.includes('雾') || weather.includes('fog')) {
+                                weatherEmoji = '🌫️';
+                            } else if (weather.includes('阴') || weather.includes('cloud')) {
+                                weatherEmoji = '☁️';
+                            } else if (weather.includes('晴') || weather.includes('clear') || weather.includes('sun')) {
+                                weatherEmoji = '☀️';
+                            }
+
+                            displayElement.textContent = `${weekday} ${time} ${weatherEmoji}`;
+                        } else {
+                            displayElement.textContent = '❌ 加载失败';
+                            console.error('获取游戏时间和天气信息失败:', data.error);
+                        }
+                    })
+                    .catch(error => {
+                        displayElement.textContent = '❌ 网络错误';
+                        console.error('API请求错误:', error);
+                    });
+            }
+
+            // 初始加载
+            updateGameTimeWeather();
+            
+            // 现实5秒等于游戏内1分钟，每5秒更新一次
+            setInterval(updateGameTimeWeather, 1000);
+        }
+
+
+
+    </script>
+</body>
+</html>
